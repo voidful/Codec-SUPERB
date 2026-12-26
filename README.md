@@ -49,6 +49,13 @@ pip install -r requirements.txt
 
 The list shows registered implementations. It does not check installed packages, cached weights or GPU support. Listing works offline. For the EnCodec example install `encodec` in an environment with compatible PyTorch and torchaudio versions. The first load downloads the 24 kHz weights (about 89 MiB). Before going offline, run the load step once with the same Torch cache.
 
+To check the local 24 kHz EnCodec wrappers before going offline, run
+`python -m SoundCodec.check_encodec`. This imports the required packages and
+compares the cached 93,171,529-byte checkpoint with its expected SHA-256.
+It prints JSON and exits with code 1 for missing dependencies or unverified
+weights. It does not download or deserialize weights, select a device or
+test audio quality. Other codec families are outside this check.
+
 To exercise batching **without downloading weights**, run `python -m pytest SoundCodec/test/test_encodec_frames.py`. These tests use synthetic frames to check ordering and lengths.
 
 ```python
