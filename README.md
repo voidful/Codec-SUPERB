@@ -47,10 +47,14 @@ pip install -r requirements.txt
 
 ### List and Load Codecs
 
+The list shows registered implementations. It does not check installed packages, cached weights or GPU support. Listing works offline. For the EnCodec example install `encodec` in an environment with compatible PyTorch and torchaudio versions. The first load downloads the 24 kHz weights (about 89 MiB). Before going offline, run the load step once with the same Torch cache.
+
+To exercise batching **without downloading weights**, run `python -m pytest SoundCodec/test/test_encodec_frames.py`. These tests use synthetic frames to check ordering and lengths.
+
 ```python
 from SoundCodec import codec
 
-# List all available codecs
+# List registered implementations
 print(codec.list_codec())
 
 # Load a specific codec
@@ -60,11 +64,11 @@ model = codec.load_codec('encodec_24k_6bps')
 ### Single Audio Processing
 
 ```python
-import torchaudio
+import soundfile as sf
 
-# Load audio
-waveform, sample_rate = torchaudio.load('sample_audio.wav')
-data_item = {'audio': {'array': waveform.numpy()[-1], 'sampling_rate': sample_rate}}
+# Use the included clip from the repository root. EnCodec accepts mono arrays.
+waveform, sample_rate = sf.read('SoundCodec/test/sample1_16k.wav', dtype='float32', always_2d=True)
+data_item = {'audio': {'array': waveform.mean(axis=1), 'sampling_rate': sample_rate}}
 
 # Extract discrete units
 sound_unit = model.extract_unit(data_item).unit
@@ -80,10 +84,11 @@ reconstructed = model.synth(data_item, local_save=False)['audio']['array']
 Codec-SUPERB supports efficient batch operations, typically providing **3-5x performance improvement** on GPU.
 
 ```python
-# Prepare multiple samples
+# Reuse the signal loaded above. Direct EnCodec decoding returns 24 kHz audio.
+# Use batch_synth to restore each input rate.
 data_list = [
-    {'audio': {'array': wave1, 'sampling_rate': 16000}},
-    {'audio': {'array': wave2, 'sampling_rate': 16000}}
+    {'audio': {'array': clip.mean(axis=1), 'sampling_rate': sample_rate}}
+    for clip in (waveform[:8000], waveform[:16000])
 ]
 
 # Option 1: Batch extraction and decoding (Recommended)

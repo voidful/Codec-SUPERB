@@ -1,6 +1,5 @@
 import torch
-import numpy as np
-from SoundCodec.base_codec.general import save_audio, ExtractedUnit, BaseCodec, BatchExtractedUnit
+from SoundCodec.base_codec.general import ExtractedUnit, BaseCodec, BatchExtractedUnit
 
 
 class EncodecBaseCodec(BaseCodec):
@@ -22,103 +21,57 @@ class EncodecBaseCodec(BaseCodec):
         self.setting = "encodec_24khz_6.0"
         self.sampling_rate = 24_000
 
+    def _waveform(self, data):
+        audio = data["audio"]
+        wav = torch.as_tensor(audio["array"], dtype=torch.float32)
+        if wav.ndim != 1 or not wav.numel():
+            raise ValueError("EnCodec expects a non-empty mono waveform shaped [samples]")
+        wav = wav.unsqueeze(0)
+        if audio["sampling_rate"] != self.sampling_rate:
+            wav = self.convert_audio(wav, audio["sampling_rate"], self.sampling_rate, 1)
+        return wav
+
     @torch.no_grad()
     def extract_unit(self, data):
-        wav, sr = data["audio"]["array"], data["audio"]["sampling_rate"]
-        # unsqueeze to [B, T], if no batch, B=1
-        wav = torch.tensor(wav).unsqueeze(0)
-        wav = wav.unsqueeze(0)
-        wav = wav.to(torch.float32).to(self.device)
-        # Extract discrete codes from EnCodec
-        with torch.no_grad():
-            encoded_frames = self.model.encode(wav)
-        codes = torch.cat([encoded[0] for encoded in encoded_frames], dim=-1).squeeze()  # [B, n_q, T]
-        return ExtractedUnit(
-            unit=codes,
-            stuff_for_synth=(encoded_frames, data['audio']['array'].shape[0])
-        )
+        batch = self.batch_extract_unit([data])
+        return ExtractedUnit(unit=batch.units[0], stuff_for_synth=batch.stuff_for_synth[0])
 
     @torch.no_grad()
     def decode_unit(self, stuff_for_synth):
         encoded_frames, original_shape = stuff_for_synth
         audio_values = self.model.decode(encoded_frames)[0]
-        # trim the audio to the same length as the input
-        audio_values = audio_values[:, :original_shape].cpu().numpy()
-        return audio_values
+        return audio_values[:, :original_shape].cpu().numpy()
 
     @torch.no_grad()
     def batch_extract_unit(self, data_list):
-        """Optimized batch extraction for EnCodec."""
-        if len(data_list) == 1:
-            # Single item, use regular method
-            extracted_unit = self.extract_unit(data_list[0])
-            return BatchExtractedUnit(
-                units=[extracted_unit.unit],
-                stuff_for_synth=[extracted_unit.stuff_for_synth],
-                batch_size=1
-            )
-        
-        # Prepare batch data
-        wav_list = []
-        original_shapes = []
-        
-        for data in data_list:
-            wav, sr = data["audio"]["array"], data["audio"]["sampling_rate"]
-            wav = torch.tensor(wav).to(torch.float32)
-            wav_list.append(wav)
-            original_shapes.append(wav.shape[0])
-        
-        # Pad all waveforms to the same length
-        max_length = max(wav.shape[0] for wav in wav_list)
-        padded_wavs = []
-        for wav in wav_list:
-            if wav.shape[0] < max_length:
-                padding = max_length - wav.shape[0]
-                wav = torch.nn.functional.pad(wav, (0, padding))
-            padded_wavs.append(wav.unsqueeze(0))  # Add channel dimension
-        
-        # Stack into batch tensor [B, 1, T]
-        batch_wav = torch.stack(padded_wavs, dim=0).to(self.device)
-        
-        # Encode the entire batch at once
-        with torch.no_grad():
-            batch_encoded_frames = self.model.encode(batch_wav)
-        
-        # Process results for each item in the batch
-        units = []
-        stuff_for_synth = []
-        
-        for i in range(len(data_list)):
-            # Extract codes for this item
-            item_encoded_frames = [(frame[i:i+1] for frame in encoded_frame) for encoded_frame in batch_encoded_frames]
-            codes = torch.cat([encoded[0] for encoded in item_encoded_frames], dim=-1).squeeze()
-            units.append(codes)
-            stuff_for_synth.append((item_encoded_frames, original_shapes[i]))
-        
-        return BatchExtractedUnit(
-            units=units,
-            stuff_for_synth=stuff_for_synth,
-            batch_size=len(data_list)
-        )
+        """Encode equal lengths together without padding the shorter items' tokens."""
+        groups = {}
+        for index, data in enumerate(data_list):
+            wav = self._waveform(data)
+            groups.setdefault(wav.shape[-1], []).append((index, wav))
 
-    @torch.no_grad()
-    def batch_decode_unit(self, batch_extracted_unit):
-        """Optimized batch decoding for EnCodec."""
-        if batch_extracted_unit.batch_size == 1:
-            # Single item, use regular method
-            return [self.decode_unit(batch_extracted_unit.stuff_for_synth[0])]
-        
-        audio_values = []
-        
-        # Group items by similar encoded frame structures for potential batching
-        # For now, process individually but could be optimized further
-        for stuff_for_synth in batch_extracted_unit.stuff_for_synth:
-            encoded_frames, original_shape = stuff_for_synth
-            audio = self.model.decode(encoded_frames)[0]
-            audio = audio[:, :original_shape].cpu().numpy()
-            audio_values.append(audio)
-        
-        return audio_values
+        units = [None] * len(data_list)
+        synthesis = [None] * len(data_list)
+        for length, group in groups.items():
+            batch = torch.stack([wav for _, wav in group]).to(self.device)
+            frames = self.model.encode(batch)
+            for i, (index, _) in enumerate(group):
+                # A scale may be absent for unnormalized codecs. Keep the batch
+                # dimension for decode, even when this group contains one clip.
+                item_frames = [
+                    (codes[i:i + 1], None if scale is None else scale[i:i + 1])
+                    for codes, scale in frames
+                ]
+                units[index] = torch.cat([codes[0] for codes, _ in item_frames], dim=-1)
+                synthesis[index] = (item_frames, length)
+        return BatchExtractedUnit(units, synthesis, len(data_list))
+
+    def batch_synth(self, data_list, local_save=True):
+        # The single-item path also handles file inputs and restores the input rate.
+        if any(not isinstance(d["audio"], dict) or d["audio"].get("array") is None
+               or d["audio"].get("sampling_rate") != self.sampling_rate for d in data_list):
+            return [self.synth(d, local_save=local_save) for d in data_list]
+        return super().batch_synth(data_list, local_save=local_save)
 
 
 # For backward compatibility, keep the old class name

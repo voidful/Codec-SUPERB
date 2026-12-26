@@ -99,12 +99,12 @@ def save_audio(wav: Union[torch.Tensor, np.ndarray], path, sample_rate: int, res
     # Move to CPU immediately to avoid GPU-related C++ errors in backends
     wav = wav.detach().cpu()
     
+    limit = 0.99
     # Check for NaN or Inf which can crash some backends
     if torch.isnan(wav).any() or torch.isinf(wav).any():
         print(f"Warning: Audio contains NaN or Inf. Clamping and replacing NaNs with zeros.")
         wav = torch.nan_to_num(wav, nan=0.0, posinf=limit, neginf=-limit)
 
-    limit = 0.99
     try:
         max_val = wav.abs().max()
         if max_val > 0:
@@ -244,7 +244,7 @@ class BaseCodec(ABC):
         
         # Extract unit and decode at codec's native SR
         extracted_unit = self.extract_unit(temp_data)
-        temp_data['unit'] = extracted_unit.unit
+        data['unit'] = extracted_unit.unit
         
         # Check if codec supports decoding
         if not self.supports_decode:
@@ -252,7 +252,7 @@ class BaseCodec(ABC):
             if local_save:
                 pass
             else:
-                data['audio']['array'] = None
+                data['audio'] = {'array': None, 'sampling_rate': orig_sr}
                 data['encode_only'] = True
             return data
         
