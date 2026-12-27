@@ -47,6 +47,39 @@ pip install -r requirements.txt
 
 ### List and Load Codecs
 
+To see one name per line or filter by prefix, run from the repository root.
+
+```bash
+python -m SoundCodec.list_codecs
+python -m SoundCodec.list_codecs dac
+python -m SoundCodec.list_codecs llmcodec --check --json
+```
+
+The plain list needs only Python. `--check` looks for top-level modules and
+reads cached weights without loading a codec, downloading files or running
+inference. Exit 0 requires every selected wrapper to have discoverable modules
+and a matching checkpoint. Exit 1 means at least one check is incomplete or
+failed. An unknown prefix exits 2. `--json` includes missing module names and
+the checkpoint path when known.
+
+| Weight status | Meaning |
+| --- | --- |
+| `verified` | Local bytes match the reference SHA-256 |
+| `missing` / `unreadable` | File absent from the expected cache or could not be read |
+| `invalid` | Bytes differ, possibly because a different version was cached |
+| `unknown` / `unchecked` | Cache lookup unavailable or no reference for this wrapper |
+
+[Reference files](SoundCodec/weight_references.py) record the pinned versions
+and SHA-256 values. The five [24 kHz EnCodec wrappers](SoundCodec/check_encodec.py)
+share one checkpoint. Run from the same directory as your experiment because
+several loaders use relative paths. AudioDec needs both the encoder and vocoder.
+SQCodec needs five weights per configuration. Use `--json` to identify a
+missing component. Reading the entire cache can take time, so filter first.
+
+Checks exclude auxiliary configs and additional assets. Module discovery
+cannot verify API versions, device support or whether a loader will try to
+refresh a cache. For example, older S3Tokenizer versions lack v3 support.
+
 The list shows registered implementations. It does not check installed packages, cached weights or GPU support. Listing works offline. For the EnCodec example install `encodec` in an environment with compatible PyTorch and torchaudio versions. The first load downloads the 24 kHz weights (about 89 MiB). Before going offline, run the load step once with the same Torch cache.
 
 To check the local 24 kHz EnCodec wrappers before going offline, run
@@ -62,7 +95,7 @@ To exercise batching **without downloading weights**, run `python -m pytest Soun
 from SoundCodec import codec
 
 # List registered implementations
-print(codec.list_codec())
+print(*codec.list_codec(), sep="\n")
 
 # Load a specific codec
 model = codec.load_codec('encodec_24k_6bps')
@@ -184,7 +217,7 @@ Certain codecs (e.g., `s3tokenizer`) focus on tokenization and do not support re
 # Run all tests
 python -m pytest SoundCodec/test/
 
-# Verify all codecs (Initialization & Synthesis)
+# Initialize codecs and run synthesis (may download multiple large checkpoints)
 PYTHONPATH=. python3 scripts/check_all_codecs.py
 ```
 

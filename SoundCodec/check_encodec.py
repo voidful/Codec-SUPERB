@@ -11,8 +11,10 @@ CHECKPOINT = "encodec_24khz-d7cc33bc.th"
 SHA256 = "d7cc33bcf1aad7f2dad9836f36431530744abeace3ca033005e3290ed4fa47bf"
 
 
-def weight_status(path):
+def weight_status(path, *, expected=None):
     """Read raw bytes only. Do not download or deserialize a model."""
+    if expected is None:
+        expected = SHA256
     digest = hashlib.sha256()
     try:
         with path.open("rb") as stream:
@@ -22,7 +24,7 @@ def weight_status(path):
         return "missing"
     except OSError:
         return "unreadable"
-    return "verified" if digest.hexdigest() == SHA256 else "invalid"
+    return "verified" if digest.hexdigest() == expected else "invalid"
 
 
 def check():
