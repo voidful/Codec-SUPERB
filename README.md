@@ -6,13 +6,14 @@
 
 [![Project Page](https://img.shields.io/badge/Project-Page-Green?style=for-the-badge)](https://eric-lam.com/Codec-SUPERB/)
 [![Paper](https://img.shields.io/badge/Paper-Arxiv-red?style=for-the-badge)](https://arxiv.org/abs/2402.13071)
-[![License](https://img.shields.io/badge/License-MIT-blue?style=for-the-badge)](LICENSE)
 
 **Official project repository for the Codec-SUPERB benchmark and codec-superb-tiny regression results.**
 
 </div>
 
 ---
+
+[Benchmark script](benchmark.sh) · [Dependencies](requirements.txt) · [Documentation](docs) · [Results](results)
 
 ## 📖 Introduction
 
